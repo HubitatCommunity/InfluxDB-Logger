@@ -90,6 +90,7 @@
  *   2025-12-21 Denny Page      Lower default values
  *   2026-03-17 Denny Page      Add InfluxDB V3 support (Thanks to mavrrick58)
  *   2026-04-03 Denny Page      Add Integrations menu support
+ *   2026-12-27 PJ              Resume posting after the app has been disabled with events queued
  *****************************************************************************************************************/
 
 definition(
@@ -1070,13 +1071,18 @@ private void queueToInfluxDb(List<String> eventList) {
         logger("Queued event: ${event}", logInfo)
     }
 
+    // Longest expected wait for a post: batch time + post timeout (60s) + retry (60s), and 60s to spare
+    Long maxWait = (settings.prefBatchTimeLimit + 60 + 60 + 60) * 1000
+    Boolean postOverdue = now() - (state.lastPost ?: 0) > maxWait
+
     // If this is the first data in the batch, trigger the timer
     if (priorLoggerQueueSize == 0) {
         logger("Scheduling batch", logDebug)
+        state.lastPost = now() // Start of the wait
         runIn(settings.prefBatchTimeLimit, writeQueuedDataToInfluxDb)
     }
-    else if (priorLoggerQueueSize > settings.prefBacklogLimit + settings.prefBatchSizeLimit) {
-        // Failsafe in case writeQueuedDataToInfluxDb timer chain has been broken
+    else if (priorLoggerQueueSize > settings.prefBacklogLimit + settings.prefBatchSizeLimit || postOverdue) {
+        // Failsafe in case writeQueuedDataToInfluxDb timer chain has been broken, such as by disabling the app
         writeQueuedDataToInfluxDb()
     }
 }
